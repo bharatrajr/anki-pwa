@@ -1,4 +1,5 @@
 // Deck list: nested decks with due counts (new · learning · review).
+// Decks can be hidden from this list (with their subdecks) and shown again from "Hidden decks".
 
 import { h, menuSheet, promptDialog, confirmDialog, toast, sheet } from './components.js';
 import { allDeckCounts } from '../sched/queue.js';
@@ -44,9 +45,15 @@ export async function render(app) {
     return;
   }
 
+  // A deck is off the list when it, or any deck above it, is hidden.
+  const byName = new Map(decks.map((d) => [d.name, d]));
+  const hiddenUnder = (d) => d.name.split('::').some((_, i, parts) => byName.get(parts.slice(0, i + 1).join('::'))?.hidden);
+  const hiddenDecks = visible.filter((d) => d.hidden);
+  const shown = visible.filter((d) => !hiddenUnder(d));
+
   const list = h('ul', { class: 'decks card-surface', role: 'tree', 'aria-label': 'Decks' });
-  const childrenOf = (name) => visible.filter((d) => d.name.startsWith(name + '::') && !d.name.slice(name.length + 2).includes('::'));
-  const roots = visible.filter((d) => !d.name.includes('::') || !visible.some((p) => d.name.startsWith(p.name + '::') && p.name.split('::').length === d.name.split('::').length - 1));
+  const childrenOf = (name) => shown.filter((d) => d.name.startsWith(name + '::') && !d.name.slice(name.length + 2).includes('::'));
+  const roots = shown.filter((d) => !d.name.includes('::') || !shown.some((p) => d.name.startsWith(p.name + '::') && p.name.split('::').length === d.name.split('::').length - 1));
 
   const addRow = (deck, depth) => {
     const kids = childrenOf(deck.name);
@@ -65,15 +72,51 @@ export async function render(app) {
     list.append(row);
     if (!deck.collapsed) for (const k of kids) addRow(k, depth + 1);
   };
-  const render2 = () => { list.replaceChildren(); for (const r of roots) addRow(r, 0); };
+  const render2 = () => {
+    list.replaceChildren();
+    for (const r of roots) addRow(r, 0);
+    if (!roots.length) list.append(h('li', { class: 'deck-row muted', style: { padding: '0 16px' } }, 'All decks are hidden.'));
+  };
   render2();
+
+  // Hidden decks: a collapsed section under the list, each with "Unhide".
+  let hiddenSection = null;
+  if (hiddenDecks.length) {
+    const hiddenList = h('ul', { class: 'decks card-surface', 'aria-label': 'Hidden decks', hidden: true });
+    for (const d of hiddenDecks) {
+      const c = counts.get(d.id) || { n: 0, l: 0, r: 0 };
+      const due = c.n + c.l + c.r;
+      hiddenList.append(h('li', { class: 'deck-row hidden-deck' },
+        h('a', { class: 'deck-name', href: `#/deck/${d.id}` },
+          h('span', { class: 'hidden-deck-name' }, h('span', {}, d.name.split('::').pop()),
+            d.name.includes('::') ? h('small', { class: 'muted' }, d.name.split('::').slice(0, -1).join(' › ')) : null)),
+        due ? h('span', { class: 'small muted' }, `${due} due`) : null,
+        h('button', { class: 'btn compact', type: 'button', onclick: async () => { await setHidden(app, d, false); } }, 'Unhide')));
+    }
+    const label = `Hidden decks (${hiddenDecks.length})`;
+    const toggle = h('button', { class: 'btn compact', type: 'button', 'aria-expanded': 'false' }, `${label} ▾`);
+    toggle.addEventListener('click', () => {
+      hiddenList.hidden = !hiddenList.hidden;
+      toggle.setAttribute('aria-expanded', String(!hiddenList.hidden));
+      toggle.textContent = `${label} ${hiddenList.hidden ? '▾' : '▴'}`;
+    });
+    hiddenSection = h('div', { class: 'hidden-decks' }, h('div', { class: 'row', style: { justifyContent: 'center' } }, toggle), hiddenList);
+  }
 
   app.main.append(
     h('div', { class: 'row small muted', style: { justifyContent: 'flex-end', gap: '14px', margin: '0 6px 6px' } },
       h('span', { style: { color: 'var(--new)' } }, 'New'), h('span', { style: { color: 'var(--learn)' } }, 'Learning'), h('span', { style: { color: 'var(--review)' } }, 'Review')),
     list,
+    hiddenSection,
     h('p', { class: 'small muted', style: { textAlign: 'center', marginTop: '16px' } }, `${cardTotal} cards`)
   );
+}
+
+async function setHidden(app, deck, hidden) {
+  deck.hidden = hidden;
+  await app.col.saveDeck(deck);
+  toast(hidden ? `“${deck.name.split('::').pop()}” hidden. Find it under “Hidden decks” at the bottom.` : `“${deck.name.split('::').pop()}” is back on the list`);
+  app.go('/');
 }
 
 function renderBanners(app, el, cardTotal) {
@@ -150,6 +193,7 @@ async function deckMenu(app, deck) {
       { label: 'Study', icon: '▶', onClick: () => app.go(`/review/${deck.id}`) },
       { label: 'Rebuild', icon: '↻', onClick: async () => { const n = await rebuildFiltered(col, deck.id); toast(`Rebuilt: ${n} cards`); app.go('/'); } },
       { label: 'Empty', icon: '⤴', onClick: async () => { await emptyFiltered(col, deck.id); toast('Cards returned to their decks'); app.go('/'); } },
+      { label: deck.hidden ? 'Unhide' : 'Hide from deck list', icon: '👁', onClick: () => setHidden(app, deck, !deck.hidden) },
       { label: 'Delete', icon: '🗑', onClick: async () => { await col.deleteDeck(deck.id); toast('Filtered deck deleted; its cards went back to their decks'); app.go('/'); } },
     ]);
     return;
@@ -162,6 +206,7 @@ async function deckMenu(app, deck) {
     { label: 'Statistics', icon: '📊', onClick: () => app.go(`/stats?did=${deck.id}`) },
     { label: 'Export', icon: '⇪', onClick: () => app.go(`/export?did=${deck.id}`) },
     { label: 'Add subdeck', icon: '📁', onClick: () => createDeck(app, deck.name) },
+    { label: deck.hidden ? 'Unhide' : 'Hide from deck list', icon: '👁', onClick: () => setHidden(app, deck, !deck.hidden) },
     { label: 'Rename', icon: '✎', onClick: async () => {
       const name = await promptDialog('Rename deck', { label: 'Deck name', value: deck.name, ok: 'Rename' });
       if (!name?.trim()) return;
