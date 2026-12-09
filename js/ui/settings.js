@@ -2,6 +2,7 @@
 
 import { h, toast, confirmDialog } from './components.js';
 import { isIOS, isStandalone } from '../util/platform.js';
+import { aiKeyFields, loadAiConfig } from './ai.js';
 import { getVoices, speak, ttsSupported, recognitionSupported, wakeLockSupported } from '../speech/speech.js';
 
 export async function render(app) {
@@ -83,6 +84,9 @@ export async function render(app) {
       number('All decks: new cards per day', g.newPerDay, { min: 0, max: 9999 }, async (v) => { g.newPerDay = v; await save(); }),
       number('All decks: reviews per day', g.revPerDay, { min: 0, max: 99999 }, async (v) => { g.revPerDay = v; await save(); })),
     speechSection,
+    section('AI card generation',
+      h('p', { class: 'hint-text' }, 'Optional. With an API key, “Generate cards with AI” (in a deck’s ⋮ menu or screen) creates cards directly. Without one, copy the prompt into any AI chat and paste the reply back.'),
+      aiKeyFields(loadAiConfig())),
     section('Storage',
       h('div', { class: 'list-row', style: { padding: '8px 0' } }, h('span', { class: 'spacer' }, 'Storage'), h('span', { class: 'muted small' }, storageText)),
       h('div', { class: 'list-row', style: { padding: '8px 0' } }, h('span', { class: 'spacer' }, 'Protected from automatic clearing'),

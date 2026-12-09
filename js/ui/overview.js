@@ -3,6 +3,8 @@
 
 import { h, sheet, toast, confirmDialog } from './components.js';
 import { deckCounts, nextLearningDue } from '../sched/queue.js';
+import { openAiGenerate } from './ai.js';
+import { createDeck } from './decks.js';
 import { createFiltered, rebuildFiltered, emptyFiltered, customStudySearch, CUSTOM_STUDY_NAME } from '../sched/filtered.js';
 
 export async function render(app, [idStr]) {
@@ -50,11 +52,37 @@ export async function render(app, [idStr]) {
           h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '14px' } },
             h('button', { class: 'btn', type: 'button', onclick: () => customStudy(app, deck) }, 'Custom study'),
             h('a', { class: 'btn', href: `#/add?did=${did}` }, 'Add card'),
+            h('button', { class: 'btn', type: 'button', onclick: () => openAiGenerate(app, deck) }, '✨ AI cards'),
             h('a', { class: 'btn', href: `#/browse?q=${encodeURIComponent(`deck:"${deck.name}"`)}` }, 'Browse')),
           h('p', { class: 'small muted', style: { marginTop: '16px' } },
             `${preset.scheduler === 'fsrs' ? `FSRS · retention ${Math.round(preset.retention * 100)}%` : 'SM-2'} · ${preset.newPerDay} new / ${preset.revPerDay} reviews a day · preset “${preset.name}”`))
   );
   app.main.append(box);
+  if (!deck.dyn) app.main.append(await topicsSection(app, deck));
+}
+
+// Subdecks (topics) directly under this deck, with their due counts.
+async function topicsSection(app, deck) {
+  const col = app.col;
+  const depth = deck.name.split('::').length;
+  const kids = [...col.decks.values()]
+    .filter((d) => d.name.startsWith(deck.name + '::') && d.name.split('::').length === depth + 1 && !d.hidden)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+  const list = h('ul', { class: 'decks card-surface' });
+  for (const k of kids) {
+    const c = await deckCounts(col, k.id);
+    const num = (v, cls) => h('span', { class: v ? cls : 'zero' }, String(v));
+    const sub = col.deckSubtreeIds(k.id).length - 1;
+    list.append(h('li', { class: 'deck-row', style: { paddingLeft: '14px' } },
+      h('a', { class: 'deck-name', href: `#/deck/${k.id}` }, h('span', {}, k.name.split('::').pop(), sub ? h('small', { class: 'muted' }, `  · ${sub} more`) : null)),
+      h('span', { class: 'counts' }, num(c.n, 'n'), num(c.l, 'l'), num(c.r, 'r'))));
+  }
+  if (!kids.length) list.append(h('li', { class: 'deck-row muted small', style: { padding: '0 14px' } }, 'No topics yet. Split this deck into topics (subdecks) to study them one at a time.'));
+  return h('section', { class: 'section' },
+    h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'center', margin: '0 4px 8px' } },
+      h('h2', { style: { margin: 0, fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--muted)' } }, `Topics${kids.length ? ` (${kids.length})` : ''}`),
+      h('button', { class: 'btn compact', type: 'button', onclick: () => createDeck(app, deck.name) }, '+ Add topic')),
+    list);
 }
 
 async function customStudy(app, deck) {
